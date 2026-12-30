@@ -1,0 +1,21 @@
+{
+  "name": "world-z",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "sprites": "node tools/sprites.mjs",
+    "sonidos": "node tools/sonidos.mjs",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
