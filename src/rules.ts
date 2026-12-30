@@ -4,7 +4,6 @@ export const DIAS_LIMITE = 6;
 export const HORA_INICIO = 7;
 export const MADERA_POR_ARBOL = 4;
 export const GOLPES_ARBOL = 3;
-export const GOLPES_TRONCO = 8;
 export const MINUTOS_VIAJE = 12 * 60;
 export const COMIDA_ENERGIA = 30;
 

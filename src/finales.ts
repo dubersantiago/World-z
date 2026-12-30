@@ -1,10 +1,11 @@
-// Los nueve finales y lo que se recuerda entre partidas.
+// Ocho finales (uno por partida), cuatro escenas extra y lo que se recuerda entre partidas.
 
 export type FinalId =
-  | 'salvo' | 'primero' | 'oso' | 'herido' | 'nora' | 'gnomo' | 'cerca' | 'quedo' | 'zombie';
+  | 'pasaje' | 'quedado' | 'dentro' | 'guardian' | 'cerca' | 'tarde' | 'quedo' | 'zombie';
+export type EscenaId = 'oso' | 'nora' | 'gnomo' | 'primero';
 
-export interface Desenlace {
-  id: FinalId;
+export interface Desenlace<Id = string> {
+  id: Id;
   titulo: string;
   texto: string;
   /** Cómo se consigue, para la galería. */
@@ -12,45 +13,56 @@ export interface Desenlace {
   retrato?: string;
 }
 
-export const DESENLACES: Desenlace[] = [
-  { id: 'salvo', titulo: 'A salvo', pista: 'Llega a las balizas.',
-    texto: 'Las balizas te vieron. Subes a uno de los últimos barcos antes de que caigan las bombas.' },
-  { id: 'primero', titulo: 'El primer barco', pista: 'Llega antes del día 5.',
-    texto: 'Llegas con tiempo de sobra. Te quedas en la rampa ayudando a subir a los que vienen detrás.' },
-  { id: 'oso', titulo: 'El oso vuelve a casa', pista: 'Llega con el oso de Lía.', retrato: 'retrato_lia',
-    texto: 'En cubierta, una niña grita «¡Pelusa!». Lía abraza al oso y no lo suelta en todo el viaje.' },
-  { id: 'herido', titulo: 'El que llevas dentro', pista: 'Llega con dos mordiscos.',
+export const DESENLACES: Desenlace<FinalId>[] = [
+  { id: 'pasaje', titulo: 'Pasaje de vuelta', pista: 'Salva a Elías y llega sano.', retrato: 'retrato_elias',
+    texto: 'Elías toma el timón. Antes de que caigan las bombas, vuelve dos veces a por gente que no llegó a las balizas.' },
+  { id: 'quedado', titulo: 'El que se quedó', pista: 'Llega sano sin Elías.',
+    texto: 'Las balizas te vieron y subes a uno de los últimos barcos. Lejos, en la ciénaga, parpadea una linterna.' },
+  { id: 'dentro', titulo: 'El que llevas dentro', pista: 'Llega con dos mordiscos y sube.',
     texto: 'Subes con la herida tapada. El barco se aleja y el brazo empieza a picar.' },
-  { id: 'nora', titulo: 'La voz de la radio', pista: 'Encuentra la carta de Nora y llega.', retrato: 'retrato_nora',
-    texto: '«Tardaste», dice una voz que conoces de sobra. Nora te esperaba en el muelle con la radio en la mano.' },
-  { id: 'gnomo', titulo: 'El gnomo capitán', pista: 'Encuentra los 5 gnomos y llega.', retrato: 'sec_gnomo',
-    texto: 'Los cinco gnomos toman el puente de mando. Nadie se atreve a discutir las órdenes.' },
+  { id: 'guardian', titulo: 'El guardián de las balizas', pista: 'Llega con dos mordiscos y quédate.',
+    texto: 'No subes. Con la herida ardiendo, enciendes una a una las balizas que faltan. Tres barcos más encuentran el puerto.' },
   { id: 'cerca', titulo: 'Tan cerca', pista: 'Que caigan las bombas con el puerto a la vista.',
     texto: 'Desde el muelle ves alejarse las luces del último barco. Detrás de ti suenan los aviones.' },
+  { id: 'tarde', titulo: 'Demasiado tarde', pista: 'Que caigan las bombas lejos del puerto.',
+    texto: 'Los aviones llegan cuando todavía quedaba camino. La región fue bombardeada.' },
   { id: 'quedo', titulo: 'Me quedo', pista: 'Secreto.', retrato: 'retrato_nora',
     texto: 'Te tumbas en tu cama. Nora insiste un buen rato por la radio; luego solo te hace compañía hasta el final.' },
   { id: 'zombie', titulo: 'Uno de ellos', pista: 'Secreto.',
     texto: 'La infección suma uno más. Alguien que pase por aquí te encontrará deambulando.' },
 ];
 
-export const desenlace = (id: FinalId) => DESENLACES.find((d) => d.id === id)!;
+export const ESCENAS: Desenlace<EscenaId>[] = [
+  { id: 'oso', titulo: 'El oso vuelve a casa', pista: 'Sube al barco con el oso de Lía.', retrato: 'retrato_lia',
+    texto: 'En cubierta, una niña grita «¡Pelusa!». Lía abraza al oso y no lo suelta en todo el viaje.' },
+  { id: 'nora', titulo: 'La voz de Nora', pista: 'Sube al barco habiendo encontrado su carta.', retrato: 'retrato_nora',
+    texto: '«Tardaste», dice una voz que conoces de sobra. Nora te esperaba en el muelle con la radio en la mano.' },
+  { id: 'gnomo', titulo: 'El gnomo capitán', pista: 'Sube al barco con los 5 gnomos.', retrato: 'sec_gnomo',
+    texto: 'Los cinco gnomos toman el puente de mando. Nadie se atreve a discutir las órdenes.' },
+  { id: 'primero', titulo: 'El primer barco', pista: 'Sube al barco antes del día 5.',
+    texto: 'Llegaste con tiempo de sobra: te dio para ayudar a subir a los que venían detrás.' },
+];
 
-export const QUEDARSE_EN_EL_MUELLE =
-  'No subes. Con la herida ardiendo, enciendes una a una las balizas que faltan. Tres barcos más encuentran el puerto.';
+export const desenlace = (id: FinalId) => DESENLACES.find((d) => d.id === id)!;
+export const escena = (id: EscenaId) => ESCENAS.find((d) => d.id === id)!;
+
+/** Se añade a los finales con mordiscos si salvaste a Elías. */
+export const ELIAS_A_BORDO = 'Elías, al timón del primer barco, levanta la mano al reconocerte.';
 
 export const DIA_PRIMER_BARCO = 4;
 
-/** Lo que se consigue al embarcar. El primero es el que se cuenta en grande. */
-export function finalesAlEmbarcar(p: { dia: number; vida: number; secretos: string[] }): FinalId[] {
+/** El final de quien llega y sube al barco. Quedarse en el muelle es 'guardian'. */
+export const finalAlEmbarcar = (p: { vida: number; salvado: boolean }): FinalId =>
+  p.vida === 1 ? 'dentro' : p.salvado ? 'pasaje' : 'quedado';
+
+export function escenasAlEmbarcar(p: { dia: number; secretos: string[] }): EscenaId[] {
   const gnomos = p.secretos.filter((id) => id.startsWith('gnomo')).length;
-  const logrados: FinalId[] = [];
-  if (p.vida === 1) logrados.push('herido');
-  if (p.secretos.includes('botella')) logrados.push('nora');
-  if (p.secretos.includes('oso')) logrados.push('oso');
-  if (gnomos === 5) logrados.push('gnomo');
-  if (p.dia <= DIA_PRIMER_BARCO) logrados.push('primero');
-  logrados.push('salvo');
-  return logrados;
+  const logradas: EscenaId[] = [];
+  if (p.secretos.includes('botella')) logradas.push('nora');
+  if (p.secretos.includes('oso')) logradas.push('oso');
+  if (gnomos === 5) logradas.push('gnomo');
+  if (p.dia <= DIA_PRIMER_BARCO) logradas.push('primero');
+  return logradas;
 }
 
 // ---------- Entre partidas ----------
@@ -70,8 +82,19 @@ const escribir = (clave: string, valor: unknown) => {
   }
 };
 
-export const finalesVistos = () => leer<FinalId[]>('worldz.finales', []);
-export const anotarFinales = (ids: FinalId[]) => escribir('worldz.finales', [...new Set([...finalesVistos(), ...ids])]);
+/** Finales y escenas conseguidos, en una misma lista. */
+const vistos = () => leer<string[]>('worldz.finales', []);
+export const finalesVistos = () => DESENLACES.filter((d) => vistos().includes(d.id)).map((d) => d.id);
+export const escenasVistas = () => ESCENAS.filter((d) => vistos().includes(d.id)).map((d) => d.id);
+export const anotarFinales = (ids: (FinalId | EscenaId)[]) => escribir('worldz.finales', [...new Set([...vistos(), ...ids])]);
+
+/** El cuaderno del farero: hasta que lo encuentras, el menú no enseña nada de esto. */
+export const tieneLibro = () => leer<boolean>('worldz.libro', false);
+export const guardarLibro = () => escribir('worldz.libro', true);
+
+/** Objetos encontrados en cualquier partida. */
+export const objetosVistos = () => leer<string[]>('worldz.objetos', []);
+export const anotarObjetos = (ids: string[]) => escribir('worldz.objetos', [...new Set([...objetosVistos(), ...ids])]);
 
 /** Dónde atraparon al personaje de una partida anterior. */
 export interface Caido {

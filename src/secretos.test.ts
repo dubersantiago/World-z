@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SECRETOS } from './secretos.ts';
-import { INICIO, REGIONES, esEdificio, esSolido, puerta, type Region } from './map.ts';
+import { INICIO, REGIONES, esEdificio, esCruce, esSolido, puerta, type Region } from './map.ts';
 import { crearHogar, crearInterior, salidaDe } from './interiors.ts';
 
 /** Casillas a las que se llega andando; el paso de la región cuenta como abierto. */
@@ -11,7 +11,7 @@ function alcanzables(r: Region, x0: number, y0: number) {
   while (cola.length) {
     const [x, y] = cola.pop()!;
     if (x < 0 || y < 0 || x >= r.ancho || y >= r.alto || vistas.has(`${x},${y}`)) continue;
-    const paso = r.objetos[y][x] === 'tronco' || r.objetos[y][x] === 'porton' || r.suelo[y][x] === 'puente_roto';
+    const paso = r.objetos[y][x] === 'porton' || r.suelo[y][x] === 'puente_roto' || esCruce(r, x, y);
     if (!paso && esSolido(r, x, y)) continue;
     vistas.add(`${x},${y}`);
     cola.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);

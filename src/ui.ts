@@ -7,7 +7,7 @@ import type { Linea } from './prologo.ts';
 import { borrarPartida, leerPartida } from './guardado.ts';
 import { reloj } from './rules.ts';
 import { callar, callarVoz, hablar } from './audio.ts';
-import { DESENLACES, desenlace, finalesVistos, type FinalId } from './finales.ts';
+import { DESENLACES, ESCENAS, desenlace, escena, escenasVistas, finalesVistos, objetosVistos, tieneLibro, type Desenlace, type EscenaId, type FinalId } from './finales.ts';
 
 export interface DatosHud {
   region: number;
@@ -22,12 +22,14 @@ export interface DatosHud {
   energia: number;
   madera: number;
   secretos: string[];
+  llave: boolean;
   radio: boolean;
   /** Lo que está diciendo Nora, o nada. */
   mensaje: string;
   enPantalla: { x: number; y: number };
-  piezas: number | null;
-  hacha: boolean;
+  piezas: { icono: string; tienes: number; total: number } | null;
+  /** Cuenta atrás de la sirena del bosque. */
+  sirena: string | null;
   modo: 'sigilo' | 'caminar' | 'correr';
   oculto: boolean;
   perseguido: boolean;
@@ -35,7 +37,7 @@ export interface DatosHud {
   accion: string | null;
   aviso: string;
   /** Solo en el exterior: sirve para dibujar el minimapa. */
-  mapa: { region: Region; x: number; y: number; abierto: boolean; cazadores: { x: number; y: number }[] } | null;
+  mapa: { region: Region; x: number; y: number; abierto: boolean; elias?: { x: number; y: number }; cazadores: { x: number; y: number }[] } | null;
 }
 
 export interface Informe {
@@ -49,9 +51,9 @@ export interface Informe {
 }
 
 export interface Final {
-  /** El primero se cuenta en grande. Vacío: te alcanzó el bombardeo. */
-  finales: FinalId[];
-  /** Sustituye al texto del primero. */
+  final: FinalId;
+  escenas: EscenaId[];
+  /** Sustituye al texto del final. */
   texto?: string;
   dia: number;
   region: number;
@@ -137,7 +139,8 @@ function mostrarMenu(html: string, clase: string) {
   const caja = $('menu');
   caja.className = clase;
   caja.innerHTML = `<div class="caja panel">${html}</div>`;
-  caja.querySelector('button')?.focus();
+  // Sin desplazar: si el menú no cabe, se empieza leyendo por arriba.
+  caja.querySelector('button')?.focus({ preventScroll: true });
 }
 
 function cerrarMenu() {
@@ -162,11 +165,11 @@ function titulo() {
      <p>El país está infectado y van a bombardearlo.<br>
      Cruza 5 regiones hasta las balizas del puerto. No puedes matarlos: <b>que no te vean</b>.</p>
      ${botones}
-     <button id="galeria">Finales ${finalesVistos().length}/${DESENLACES.length}</button>
+     ${tieneLibro() ? '<button id="galeria">Cuaderno del farero</button>' : ''}
      ${controles()}`,
     'titulo',
   );
-  boton('galeria', () => galeria('titulo', titulo));
+  if (tieneLibro()) boton('galeria', () => cuaderno('titulo', titulo));
   boton('jugar', () => {
     cerrarMenu();
     if (pendiente) pendiente();
@@ -185,16 +188,25 @@ function titulo() {
   }
 }
 
-function galeria(clase: string, volver: () => void) {
-  const vistos = finalesVistos();
-  const filas = DESENLACES.map((d, i) =>
-    vistos.includes(d.id)
-      ? `<li><b>${i + 1}. ${d.titulo}</b><p>${d.texto}</p></li>`
-      : `<li class="oculto"><b>${i + 1}. ???</b><p>${d.pista}</p></li>`,
-  );
+/** Todo lo conseguido en cualquier partida. Solo se abre si encontraste el libro. */
+function cuaderno(clase: string, volver: () => void) {
+  const lista = (todos: Desenlace[], vistos: string[]) =>
+    `<ul class="coleccion finales">${todos
+      .map((d, i) =>
+        vistos.includes(d.id)
+          ? `<li><b>${i + 1}. ${d.titulo}</b><p>${d.texto}</p></li>`
+          : `<li class="oculto"><b>${i + 1}. ???</b><p>${d.pista}</p></li>`,
+      )
+      .join('')}</ul>`;
+  const objetos = objetosVistos();
   mostrarMenu(
-    `<h2>Finales ${vistos.length}/${DESENLACES.length}</h2>
-     <ul class="coleccion finales">${filas.join('')}</ul>
+    `<h2>Cuaderno del farero</h2>
+     <h3>Finales ${finalesVistos().length}/${DESENLACES.length}</h3>
+     ${lista(DESENLACES, finalesVistos())}
+     <h3>Escenas extra ${escenasVistas().length}/${ESCENAS.length}</h3>
+     ${lista(ESCENAS, escenasVistas())}
+     <h3>Objetos perdidos ${objetos.length}/${SECRETOS.length}</h3>
+     <ul class="coleccion">${SECRETOS.map((x) => tarjeta(x, objetos.includes(x.id))).join('')}</ul>
      <button id="volver">Volver</button>`,
     clase,
   );
@@ -253,16 +265,6 @@ const tarjeta = (s: Secreto, hallado: boolean) =>
     ? `<li><img src="sprites/${s.textura}.png" alt=""><div><b>${s.nombre}</b><p>${s.texto}</p></div></li>`
     : `<li class="oculto"><img src="sprites/${s.textura}.png" alt=""><div><b>???</b></div></li>`;
 
-function menuColeccion() {
-  mostrarMenu(
-    `<h2>Objetos perdidos ${encontrados.length}/${SECRETOS.length}</h2>
-     <ul class="coleccion">${SECRETOS.map((s) => tarjeta(s, encontrados.includes(s.id))).join('')}</ul>
-     <button id="volver">Volver</button>`,
-    'pausa',
-  );
-  boton('volver', menuPausa);
-}
-
 function pausar() {
   guardar();
   menu = 'pausa';
@@ -277,7 +279,7 @@ function menuPausa() {
     `<h2>Pausa</h2>
      <button id="seguir">Continuar</button>
      <button id="sonido">Sonido: ${juego.sound.mute ? 'no' : 'sí'}</button>
-     <button id="coleccion">Objetos perdidos ${encontrados.length}/${SECRETOS.length}</button>
+     ${tieneLibro() ? `<button id="coleccion">Cuaderno del farero · objetos en esta partida: ${encontrados.length}</button>` : ''}
      <button id="inicio">Guardar y volver al inicio</button>
      <button id="reiniciar">Empezar de nuevo</button>
      ${controles()}`,
@@ -288,7 +290,7 @@ function menuPausa() {
     guardar();
     alInicio();
   });
-  boton('coleccion', menuColeccion);
+  if (tieneLibro()) boton('coleccion', () => cuaderno('pausa', menuPausa));
   boton('sonido', () => {
     juego.sound.mute = !juego.sound.mute;
     menuPausa();
@@ -391,7 +393,7 @@ function dibujarMapa(m: NonNullable<DatosHud['mapa']>) {
         const o = r.objetos[y][x];
         let color = colores[r.suelo[y][x]] ?? '#6aa843';
         if (o === 'arbol' || o === 'pino') color = '#2f5e30';
-        else if (o === 'tronco' || o === 'porton') color = '#d8432f';
+        else if (o === 'porton' || r.aspecto.get(`${x},${y}`) === 'torre') color = '#d8432f';
         else if (o === 'cerca' || o === 'roca') color = '#4a4048';
         else if (o === 'edificio' || (esSolido(r, x, y) && r.suelo[y][x] !== 'agua' && r.suelo[y][x] !== 'puente_roto')) color = '#4a4048';
         c.fillStyle = color;
@@ -412,6 +414,10 @@ function dibujarMapa(m: NonNullable<DatosHud['mapa']>) {
     c.fill();
   };
   for (const z of m.cazadores) punto(z.x, z.y, '#ff3b30', 3);
+  const faro = !tieneLibro() && r.grandes.find((g) => g.tipo === 'faro');
+  if (faro && Math.floor(performance.now() / 400) % 2) punto(faro.x + 1.5, faro.y + 1.5, '#fff6a0', 4);
+  if (r.paso.tipo === 'barca') punto(m.abierto ? 50.5 : 48.5, 21, '#ffb020', 3.5);
+  if (m.elias) punto(m.elias.x, m.elias.y, '#5fd0ff', 3.5);
   punto(m.x, m.y, '#2a1a24', 4.5);
   punto(m.x, m.y, '#ffffff', 3);
 }
@@ -440,13 +446,13 @@ function actualizar(d: DatosHud) {
   poner(
     'inventario',
     `${icono('madera')}<span>${d.madera}</span>` +
-      (d.secretos.length ? `${icono('secreto')}<span>${d.secretos.length}/${SECRETOS.length}</span>` : '') +
-      (d.piezas === null ? '' : `${icono('pieza')}<span>${d.piezas}/3</span>`) +
-      (d.hacha ? icono('hacha') : '') +
+      (d.secretos.length ? `${icono('secreto')}<span>${d.secretos.length}${tieneLibro() ? `/${SECRETOS.length}` : ''}</span>` : '') +
+      (d.piezas ? `${icono(d.piezas.icono)}<span>${d.piezas.tienes}/${d.piezas.total}</span>` : '') +
+      (d.llave ? icono('llave') : '') +
       (d.radio ? `${icono('radio')}<kbd>N</kbd>` : ''),
   );
   const modo = { sigilo: 'Sigilo', caminar: 'Caminando', correr: 'Corriendo' }[d.modo];
-  poner('modo', `<span class="chip ${d.modo}">${modo}</span>${d.oculto ? '<span class="chip oculto">Oculto</span>' : ''}`);
+  poner('modo', `<span class="chip ${d.modo}">${modo}</span>${d.oculto ? '<span class="chip oculto">Oculto</span>' : ''}${d.sirena ? `<span class="chip sirena">${d.sirena}</span>` : ''}`);
 
   const dos = (n: number) => String(n).padStart(2, '0');
   poner('reloj', `${icono(d.deNoche ? 'luna' : 'sol')}<span>Día ${Math.min(d.dia, d.limite)} · ${dos(d.hora)}:${dos(d.min)}</span>`);
@@ -542,7 +548,7 @@ export const ui = {
     escena.scene.pause();
     menu = 'informe';
     mostrarMenu(
-      `<small>Objeto perdido ${cuantos}/${total}</small>
+      `<small>Objeto perdido${tieneLibro() ? ` ${cuantos}/${total}` : ''}</small>
        <img class="retrato" src="sprites/${s.textura}.png" alt="">
        <h2>${s.nombre}</h2><p>${s.texto}</p>
        <button id="guardar">Guardar</button>`,
@@ -585,22 +591,27 @@ export const ui = {
 
 function pantallaFinal(f: Final) {
   menu = 'final';
-  const [principal, ...demas] = f.finales.map(desenlace);
-  const titulo = principal?.titulo ?? 'Demasiado tarde';
-  const texto = f.texto ?? principal?.texto ?? 'La región fue bombardeada.';
+  const principal = desenlace(f.final);
   const retrato = (nombre?: string) => (nombre ? `<img class="retrato" src="sprites/${nombre}.png" alt="">` : '');
-  const tambien = demas.filter((d) => d.id !== 'salvo');
-  const bueno = !!principal && !['cerca', 'quedo', 'zombie'].includes(principal.id);
+  const extras = f.escenas.map(escena);
+  const bueno = ['pasaje', 'quedado', 'dentro', 'guardian'].includes(f.final);
+  const libro = tieneLibro();
   mostrarMenu(
-    `<h2>${titulo}</h2>${retrato(principal?.retrato)}<p>${texto}</p>
-     ${tambien.map((d) => `<div class="epilogo">${retrato(d.retrato)}<p><b>${d.titulo}.</b> ${d.texto}</p></div>`).join('')}
-     <p class="marcas">Región <b>${f.region + 1}/5</b> · día <b>${f.dia}</b> · objetos <b>${f.secretos}/${SECRETOS.length}</b> · finales <b>${finalesVistos().length}/${DESENLACES.length}</b></p>
+    `${libro ? '<small>Tu final</small>' : ''}<h2>${principal.titulo}</h2>${retrato(principal.retrato)}<p>${f.texto ?? principal.texto}</p>
+     ${libro && extras.length ? '<h3>Escenas extra</h3>' : ''}
+     ${extras.map((d) => `<div class="epilogo">${retrato(d.retrato)}<p><b>${d.titulo}.</b> ${d.texto}</p></div>`).join('')}
+     <p class="marcas">Región <b>${f.region + 1}/5</b> · día <b>${f.dia}</b>${
+       libro
+         ? ` · objetos <b>${f.secretos}/${SECRETOS.length}</b><br>
+     finales <b>${finalesVistos().length}/${DESENLACES.length}</b> · escenas <b>${escenasVistas().length}/${ESCENAS.length}</b>`
+         : ''
+     }</p>
      <button id="otra">Jugar de nuevo</button>
-     <button id="galeria">Ver finales</button>
+     ${libro ? '<button id="galeria">Abrir el cuaderno</button>' : ''}
      <button id="inicio">Volver al inicio</button>`,
-    `final ${bueno ? 'victoria' : principal?.id === 'zombie' ? 'derrota' : 'bomba'}`,
+    `final ${bueno ? 'victoria' : f.final === 'zombie' ? 'derrota' : 'bomba'}`,
   );
   boton('otra', reiniciar);
   boton('inicio', alInicio);
-  boton('galeria', () => galeria('final bomba', () => pantallaFinal(f)));
+  if (libro) boton('galeria', () => cuaderno('final bomba', () => pantallaFinal(f)));
 }

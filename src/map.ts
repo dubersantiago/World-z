@@ -7,6 +7,8 @@ export const ALTO = 42;
 export const CAMINO_Y = 20; // el camino ocupa esta fila y la siguiente
 export const BARRERA_X = 48;
 export const INICIO = { x: 3, y: CAMINO_Y };
+/** Casilla de la torre con la sirena, en el bosque. */
+export const TORRE = { x: 36, y: 6 };
 
 export type Suelo =
   | 'pasto' | 'tierra' | 'cultivo' | 'asfalto' | 'barro'
@@ -15,20 +17,20 @@ export type Suelo =
 
 export type Objeto =
   | 'arbol' | 'pino' | 'arbusto' | 'maiz' | 'junco' | 'roca' | 'cerca'
-  | 'caja' | 'caja_abierta' | 'barril' | 'tronco' | 'porton' | 'edificio'
+  | 'caja' | 'caja_abierta' | 'barril' | 'porton' | 'edificio'
   | 'pared' | 'mesa' | 'cama' | 'estante' | 'armario' | 'salida' | 'mueble';
 
-export type Paso = { tipo: 'puente'; madera: number } | { tipo: 'tronco' } | { tipo: 'porton'; piezas: number };
+export type Paso = { tipo: 'puente'; madera: number } | { tipo: 'sirena'; pilas: number } | { tipo: 'barca' } | { tipo: 'porton'; piezas: number };
 
 export type TipoEdificio =
-  | 'casa' | 'granero' | 'cabana' | 'tienda' | 'hospital' | 'gasolinera' | 'apartamentos' | 'palafito' | 'bodega';
+  | 'casa' | 'granero' | 'cabana' | 'tienda' | 'hospital' | 'gasolinera' | 'apartamentos' | 'palafito' | 'bodega' | 'faro';
 
 /** Tamaño en casillas de cada sprite grande. */
 type Cosa = 'auto_rojo' | 'auto_azul' | 'barco' | 'molino' | 'grua' | 'contenedor_rojo' | 'contenedor_azul';
 
 export const TAMANO: Record<TipoEdificio | Cosa, [number, number]> = {
   casa: [5, 4], granero: [6, 4], cabana: [5, 4], tienda: [5, 4], hospital: [6, 5], gasolinera: [6, 4],
-  apartamentos: [6, 5], palafito: [5, 4], bodega: [6, 4], auto_rojo: [2, 1], auto_azul: [2, 1], barco: [4, 2],
+  apartamentos: [6, 5], palafito: [5, 4], bodega: [6, 4], faro: [3, 3], auto_rojo: [2, 1], auto_azul: [2, 1], barco: [4, 2],
   molino: [3, 2], grua: [3, 2], contenedor_rojo: [3, 1], contenedor_azul: [3, 1],
 };
 
@@ -42,12 +44,14 @@ export interface Grande {
   y: number;
   ancho: number;
   alto: number;
-  /** Dentro está lo que hace falta: una pieza del portón o el hacha. */
+  /** Dentro está lo que hace falta: una pieza del portón o una pila. */
   conPieza?: boolean;
   /** Qué plano interior le toca: distinto entre edificios del mismo tipo. */
   variante: number;
   /** La casa donde empieza la partida. */
   hogar?: boolean;
+  /** El palafito donde está Elías. */
+  elias?: boolean;
   /** Objeto perdido que hay dentro. */
   secreto?: string;
   /** Se crea al entrar por primera vez y conserva lo que cambies. */
@@ -69,6 +73,8 @@ export interface Region {
   cajasConPieza: Set<string>;
   /** Objetos perdidos a la vista: casilla y cuál es. */
   secretos: Map<string, string>;
+  /** Casilla donde espera Elías, dentro de su palafito. */
+  elias?: { x: number; y: number };
   /** Es el interior de tu casa. */
   hogar?: boolean;
   ancho: number;
@@ -81,9 +87,13 @@ export interface Region {
   adornos: { x: number; y: number; textura: string; enPared: boolean }[];
 }
 
-const SOLIDOS = new Set<Objeto>(['arbol', 'pino', 'roca', 'cerca', 'caja', 'caja_abierta', 'barril', 'tronco', 'porton', 'edificio', 'pared', 'mesa', 'cama', 'estante', 'armario', 'mueble']);
-const TAPAN = new Set<Objeto>(['arbol', 'pino', 'roca', 'tronco', 'edificio', 'pared', 'estante', 'armario']);
+const SOLIDOS = new Set<Objeto>(['arbol', 'pino', 'roca', 'cerca', 'caja', 'caja_abierta', 'barril', 'porton', 'edificio', 'pared', 'mesa', 'cama', 'estante', 'armario', 'mueble']);
+const TAPAN = new Set<Objeto>(['arbol', 'pino', 'roca', 'edificio', 'pared', 'estante', 'armario']);
 const OCULTAN = new Set<Objeto>(['arbusto', 'maiz', 'junco']);
+
+/** El tramo de agua que solo se cruza en barca, a la altura del camino. */
+export const esCruce = (r: Region, x: number, y: number) =>
+  r.paso.tipo === 'barca' && x >= BARRERA_X && x < BARRERA_X + 3 && y >= CAMINO_Y && y <= CAMINO_Y + 1;
 
 export const esSolido = (r: Region, x: number, y: number) =>
   r.suelo[y]?.[x] === 'agua' || r.suelo[y]?.[x] === 'puente_roto' || SOLIDOS.has(r.objetos[y]?.[x]!);
@@ -163,6 +173,17 @@ class Constructor {
     return g;
   }
 
+  /** La torre de la sirena, en un claro, con un sendero que baja hasta el camino. */
+  torre() {
+    const { x, y } = TORRE;
+    const sendero: Rect = [x, y + 1, 1, CAMINO_Y - y - 1];
+    this.objeto([x - 2, y - 2, 5, 5], null);
+    this.objeto(sendero, null);
+    this.suelo(sendero, 'tierra');
+    this.objeto([x, y, 1, 1], 'mueble');
+    this.region.aspecto.set(`${x},${y}`, 'torre');
+  }
+
   /** Un cartel clavado junto al camino, con sitio alrededor. */
   cartel(x: number, y: number, textura: string) {
     this.objeto([x - 1, y - 1, 3, 3], null);
@@ -174,7 +195,7 @@ class Constructor {
   secreto(id: string, x: number, y: number) {
     const r = this.region;
     const paso = (a: number, b: number) =>
-      r.objetos[b][a] === 'tronco' || r.objetos[b][a] === 'porton' || r.suelo[b][a] === 'puente_roto';
+      r.objetos[b][a] === 'porton' || r.suelo[b][a] === 'puente_roto' || esCruce(r, a, b);
     const delanteDePuerta = (a: number, b: number) =>
       r.grandes.some((g) => esEdificio(g.tipo) && puerta(g).y === b && Math.abs(puerta(g).x - a) <= 1);
     const vistas = new Set<string>();
@@ -216,10 +237,12 @@ class Constructor {
     if (objeto === 'agua') {
       this.objeto(rect, null);
       this.suelo(rect, 'agua');
-      this.suelo(hueco, 'puente_roto');
+      // Con barca no hay puente que reparar: el canal queda entero.
+      if (this.region.paso.tipo !== 'barca') this.suelo(hueco, 'puente_roto');
     } else {
       this.objeto(rect, objeto);
-      this.objeto(hueco, this.region.paso.tipo === 'tronco' ? 'tronco' : 'porton');
+      // En el bosque el hueco queda abierto: lo tapa la horda.
+      this.objeto(hueco, this.region.paso.tipo === 'sirena' ? null : 'porton');
     }
   }
 
@@ -333,22 +356,21 @@ function valle(): Region {
 function bosque(): Region {
   const c = new Constructor(23, 'pasto', {
     nombre: 'Bosque de Umbría',
-    intro: 'Árboles hasta donde alcanza la vista. Un tronco enorme cierra el paso y hace falta un hacha grande.',
+    intro: 'Árboles hasta donde alcanza la vista. Una horda tapa el único paso.',
     zombies: 20,
-    paso: { tipo: 'tronco' },
+    paso: { tipo: 'sirena', pilas: 2 },
   });
   c.esparcir([['pino', 0.17], ['arbol', 0.07], ['arbusto', 0.11], ['roca', 0.03]]);
   for (const rect of [[14, 8, 7, 6], [30, 28, 8, 7], [56, 10, 6, 6]] as Rect[]) c.objeto(rect, null);
-  c.grande('cabana', 15, 9);
+  c.grande('cabana', 15, 9, true); // una pila
   c.grande('cabana', 58, 29).secreto = 'camara';
-  c.grande('cabana', 31, 30, true); // aquí está el hacha
+  c.grande('cabana', 31, 30, true); // la otra
   c.camino('tierra');
   c.barrera('roca');
   c.caja(36, 29);
   c.caja(59, 13);
   c.suelo([0, 0, ANCHO, ALTO], 'hojarasca');
   c.camino('tierra');
-  for (const [x, y] of [[BARRERA_X, CAMINO_Y], [BARRERA_X, CAMINO_Y + 1]]) c.objeto([x, y, 1, 1], 'tronco');
   c.senderos('tierra');
   c.variar('pino', ['pino', 'pino', 'pino_alto']);
   c.variar('arbol', ['arbol_oscuro', 'arbol', 'arbol_otono']);
@@ -356,6 +378,7 @@ function bosque(): Region {
   c.props(['tronco_caido', 'tronco_caido', 'fogata', 'pozo', 'roca'], 14, ['hojarasca']);
   c.detalles(['setas', 'hojas', 'hojas', 'mata', 'piedritas', 'flores_azules'], 0.12, ['hojarasca']);
   c.detalles(['hojas'], 0.08, ['tierra']);
+  c.torre();
   c.secreto('gnomo2', 5, 37);
   return c.terminar();
 }
@@ -406,9 +429,9 @@ function ciudad(): Region {
 function cienaga(): Region {
   const c = new Constructor(59, 'barro', {
     nombre: 'La Ciénaga',
-    intro: 'El barro te frena. Hay que rehacer la pasarela con madera.',
+    intro: 'El canal se tragó la pasarela. Solo una barca puede cruzarlo.',
     zombies: 20,
-    paso: { tipo: 'puente', madera: 16 },
+    paso: { tipo: 'barca' },
   });
   c.esparcir([['junco', 0.17], ['arbol', 0.06], ['arbusto', 0.04]]);
   for (let i = 0; i < 34; i++) {
@@ -418,11 +441,14 @@ function cienaga(): Region {
     c.objeto(charco, null);
     c.suelo(charco, 'agua');
   }
-  for (const [x, y] of [[29, 8], [17, 28], [57, 12]]) {
+  const palafitos: [number, number][] = [[29, 8], [17, 28], [57, 12], [36, 30]];
+  for (const [x, y] of palafitos) {
     c.objeto([x - 1, y - 1, 7, 7], null);
     c.suelo([x - 1, y - 1, 7, 7], 'barro');
-    c.grande('palafito', x, y);
   }
+  const [norte, deElias, , sur] = palafitos.map(([x, y]) => c.grande('palafito', x, y));
+  norte.conPieza = sur.conPieza = true; // las medicinas
+  deElias.elias = true;
   c.camino('tierra');
   c.barrera('agua');
   c.caja(25, 14);
@@ -461,6 +487,10 @@ function puerto(): Region {
   c.suelo([68, 0, 4, ALTO], 'agua'); // el mar va al final para cortar el camino
   c.barrera('cerca');
   c.grande('barco', 68, CAMINO_Y - 4);
+  // El faro, en un desvío pasado el portón: dentro está el cuaderno del farero.
+  // Cerca del camino para que la linterna se vea al cruzar.
+  c.objeto([49, 10, 4, 6], null);
+  c.grande('faro', 49, 11);
   c.caja(29, 24, true);
   c.caja(41, 14);
   for (const [tipo, x, y] of [
@@ -477,6 +507,7 @@ function puerto(): Region {
   c.props(['noray', 'noray', 'ancla', 'red', 'palets', 'bidon'], 14, ['muelle']);
   c.detalles(['concha', 'concha', 'piedritas', 'mata'], 0.07, ['arena']);
   c.detalles(['charco', 'papeles', 'grieta'], 0.05, ['muelle']);
+  c.cartel(52, 18, 'cartel_faro');
   c.secreto('gnomo5', 61, 39);
   c.secreto('botella', 4, 38);
   return c.terminar();

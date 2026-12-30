@@ -238,6 +238,11 @@ function murmullo(segundos) {
 }
 [2.2, 2.6, 3].forEach((segundos, i) => guardar(`voz${i + 1}`, murmullo(segundos), 0.6));
 
+// El quejido de Elías y el motor de su barca.
+guardar('quejido', tono(0.6, (t) => 190 - t * 90 + Math.sin(t * 40) * 6, (t) => golpe(t, 0.06, 0.25), sierra), 0.35);
+const petardeo = onda(2.2, (t) => (Math.sin(TAU * (14 + t * 6) * t) > 0.3 ? 1 : 0.15) * Math.min(1, t / 0.2) * Math.min(1, (2.2 - t) / 0.6));
+guardar('motor', grave(onda(2.2, (t) => (ruido() * 0.5 + Math.sin(TAU * 70 * t)) * petardeo[Math.round(t * HZ)]), 500), 0.6);
+
 writeFileSync(
   new URL('../src/sonidos.ts', import.meta.url),
   `// Generado por tools/sonidos.mjs. No editar.\nexport const SONIDOS = [\n${hechos.map((n) => `  '${n}',\n`).join('')}] as const;\n\nexport type Sonido = (typeof SONIDOS)[number];\n`,

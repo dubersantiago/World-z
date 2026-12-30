@@ -1,6 +1,7 @@
 // La partida guardada en este navegador, y cómo se rehace el mapa al cargarla.
-import type { Avance } from './objetivos.ts';
-import type { Region } from './map.ts';
+import type { EstadoElias } from './elias.ts';
+import { nuevoAvance, type Avance } from './objetivos.ts';
+import { CASILLA, INICIO, type Region } from './map.ts';
 
 /** Lo que se conserva al pasar de una región a otra. */
 export interface Estado {
@@ -19,6 +20,9 @@ export interface Estado {
   oidos: string[];
   /** Objetos perdidos encontrados. */
   secretos: string[];
+  elias: EstadoElias;
+  /** Tienes la llave de la barca. */
+  llave: boolean;
 }
 
 export interface Partida {
@@ -26,22 +30,38 @@ export interface Partida {
   /** Posición fuera: si guardaste dentro de un edificio, la de su puerta. */
   jugador: { x: number; y: number };
   sigilo: boolean;
-  zombies: { x: number; y: number; aspecto: string; mirada: number }[];
+  /** Dónde va Elías, si te sigue. */
+  elias?: { x: number; y: number; vida: number };
+  /** `puesto` es el sitio de los que forman la horda. */
+  zombies: { x: number; y: number; aspecto: string; mirada: number; puesto?: number }[];
 }
 
 const CLAVE = 'worldz.partida';
 /** Súbela si cambia la forma de la partida o los mapas: las viejas se descartan. */
-const VERSION = 1;
+const VERSION = 3;
 
 export function leerPartida(): Partida | null {
   try {
     const { v, ...partida } = JSON.parse(localStorage.getItem(CLAVE) ?? '') as Partida & { v: number };
     const region = partida.estado.region;
     const valida = v === VERSION && Number.isInteger(region) && region >= 0 && region < 5 && Array.isArray(partida.estado.avance.cambios);
-    return valida ? partida : null;
+    if (valida) return partida;
+    return (v === 1 || v === 2) && Array.isArray(partida.estado.avance.cambios) ? actualizar(partida, v) : null;
   } catch {
     return null;
   }
+}
+
+/** La 2 cambió el bosque y la 3 la ciénaga: ahí se empieza la región de nuevo, sin perder lo demás. */
+function actualizar(vieja: Partida, version: number): Partida {
+  const { region } = vieja.estado;
+  if (!(region === 3 || (region === 1 && version === 1))) return vieja;
+  return {
+    ...vieja,
+    estado: { ...vieja.estado, avance: nuevoAvance() },
+    jugador: { x: (INICIO.x + 0.5) * CASILLA, y: (INICIO.y + 0.5) * CASILLA },
+    zombies: [],
+  };
 }
 
 export function guardarPartida(partida: Partida) {
@@ -92,7 +112,7 @@ export function abrirPaso(region: Region) {
   );
   region.objetos.forEach((fila) =>
     fila.forEach((o, x) => {
-      if (o === 'tronco' || o === 'porton') fila[x] = null;
+      if (o === 'porton') fila[x] = null;
     }),
   );
 }

@@ -51,6 +51,7 @@
 #radio img { width: 40px; image-rendering: pixelated; flex: none; }
 #radio p { margin: 0; }
 #inventario kbd { margin-left: -4px; }
+#ui .chip.sirena { background: #8f3029; color: #fff6dc; }
 #menu .panel { max-height: calc(100vh - 32px); overflow-y: auto; }
 #menu .epilogo { display: flex; gap: 10px; align-items: center; text-align: left; font-size: 13px; }
 #menu .epilogo .retrato { display: block; margin: 0; width: 40px; flex: none; }
@@ -69,6 +70,8 @@
 #menu .coleccion img { width: 32px; image-rendering: pixelated; }
 #menu .coleccion p { margin: 0; font-size: 12px; }
 #menu .coleccion.finales li { display: block; }
+#menu .coleccion.finales { max-height: none; overflow: visible; flex: none; }
+#menu h3 { margin: 6px 0 0; font-size: 14px; text-transform: uppercase; color: #8b5a2b; }
 #menu .coleccion .oculto img { filter: brightness(0); opacity: .35; }
 #ui #aviso { background: #4a2c17; color: #ffd96a; }
 #accion { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 16px; }

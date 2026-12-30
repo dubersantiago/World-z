@@ -37,6 +37,8 @@ export const SONIDOS = [
   'voz1',
   'voz2',
   'voz3',
+  'quejido',
+  'motor',
 ] as const;
 
 export type Sonido = (typeof SONIDOS)[number];

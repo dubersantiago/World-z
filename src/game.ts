@@ -2,8 +2,10 @@ import Phaser from 'phaser';
 import * as R from './rules.ts';
 import {
   CASILLA, INICIO, REGIONES, esEdificio, esSolido, oculta, puerta, tapaVista,
-  type Grande, type Objeto, type Region, type Suelo,
+  type Grande, type Objeto, type Region, type Suelo, BARRERA_X, CAMINO_Y, TORRE, esCruce
 } from './map.ts';
+import { PUESTOS, SIRENA, pasoTapado } from './horda.ts';
+import { ELIAS } from './elias.ts';
 import { PLANOS, crearHogar, crearInterior, salidaDe } from './interiors.ts';
 import { RAPIDEZ, aturdir, nuevoCerebro, oir, pensar, type Cerebro } from './ai.ts';
 import { pasoLibre, ruta } from './path.ts';
@@ -13,8 +15,8 @@ import type { Sonido } from './sonidos.ts';
 import { ui } from './ui.ts';
 import { abrirPaso, anotarCambio, aplicarCambios, borrarPartida, guardarPartida, leerPartida, type Estado, type Partida } from './guardado.ts';
 import { NOTICIAS, objetivosPrologo } from './prologo.ts';
-import { CARTEL_LIA, CONSEJOS, LLEGADA, PRIMER_CONTACTO, URGENTES, pista, type Consejo } from './radio.ts';
-import { QUEDARSE_EN_EL_MUELLE, anotarFinales, caido, finalesAlEmbarcar, guardarCaido, type FinalId } from './finales.ts';
+import { CARTEL_FARO, CARTEL_LIA, CONSEJOS, CUADERNO, LLEGADA, PISTA_FARO, PRIMER_CONTACTO, URGENTES, pista, type Consejo } from './radio.ts';
+import { ELIAS_A_BORDO, anotarFinales, anotarObjetos, caido, guardarLibro, tieneLibro, desenlace, escenasAlEmbarcar, finalAlEmbarcar, guardarCaido, type EscenaId, type FinalId } from './finales.ts';
 import { SECRETOS, secretoDe } from './secretos.ts';
 import { ATAJO_MINUTOS, nuevoAvance, objetivosDe, type Avance } from './objetivos.ts';
 
@@ -30,6 +32,8 @@ interface Zombie {
   marca: Phaser.GameObjects.Text;
   /** Te vio meterte en el armario. */
   delatado?: boolean;
+  /** Si es de la horda, cuál es su puesto. */
+  puesto?: number;
   /** Milisegundos hasta su próximo gemido. */
   gemido: number;
 }
@@ -44,6 +48,17 @@ interface Datos {
   exterior?: Juego;
   seguidores?: Zombie[];
   sigilo?: boolean;
+}
+
+interface Companero {
+  sprite: Sprite;
+  marca: Phaser.GameObjects.Text;
+  vida: number;
+  /** Milisegundos sin que puedan volver a morderlo. */
+  protegido: number;
+  quejido: number;
+  rodeo?: R.Punto;
+  recalcular: number;
 }
 
 interface Accion {
@@ -64,7 +79,7 @@ const ZOMBIES_POR_REGION = [
   ['z_marinero', 'z_obrero', 'z_pescador', 'z_policia'],
 ];
 const ZOMBIES_HOSPITAL = ['z_enfermera', 'z_enfermera', 'z_oficinista'];
-const PERSONAJES = ['jugador', 'z_yo', ...new Set([...ZOMBIES_POR_REGION.flat(), ...ZOMBIES_HOSPITAL])];
+const PERSONAJES = ['jugador', 'elias', 'z_yo', ...new Set([...ZOMBIES_POR_REGION.flat(), ...ZOMBIES_HOSPITAL])];
 /** Posición de cada suelo en la hoja `suelos.png`. */
 const CUADRO_SUELO: Record<Suelo, number[]> = {
   pasto: [0, 1, 0, 1, 2], tierra: [3, 4], cultivo: [5], asfalto: [6], barro: [8],
@@ -87,6 +102,15 @@ export class Juego extends Phaser.Scene {
   /** La partida que se está cargando, si la hay. */
   private cargada: Partida | null = null;
   private sinGuardar = 0;
+  /** Cierra el hueco del bosque mientras la horda esté delante. Solo frena al jugador. */
+  private muro?: Phaser.Physics.Arcade.StaticGroup;
+  /** Elías caminando contigo (fuera). */
+  private elias?: Companero;
+  /** Elías herido, dentro de su palafito. */
+  private eliasEsperando?: Sprite;
+  private sirenaArranca = 0;
+  private sirenaResto = 0;
+  private sirenaSuena = 0;
   private region!: Region;
   private jugador!: Sprite;
   private zombies: Zombie[] = [];
@@ -131,7 +155,8 @@ export class Juego extends Phaser.Scene {
       ? (datos.estado as Estado)
       : { region: 0, minutos: R.HORA_INICIO * 60, energia: 100, vida: 3, madera: 0, avance: nuevoAvance(),
           // Sin estado previo es una partida nueva: empieza en casa.
-          prologo: !datos.estado, noticia: false, hachaMano: false, radio: false, oidos: [], secretos: [], ...datos.estado, ...this.cargada?.estado };
+          prologo: !datos.estado, noticia: false, hachaMano: false, radio: false, oidos: [], secretos: [], elias: 'sin_ver', llave: false,
+          ...datos.estado, ...this.cargada?.estado };
   }
 
   preload() {
@@ -164,6 +189,11 @@ export class Juego extends Phaser.Scene {
     this.aviso = '';
     this.mensaje = '';
     this.mensajeResto = 0;
+    this.muro = undefined;
+    this.elias = undefined;
+    this.eliasEsperando = undefined;
+    this.sirenaArranca = 0;
+    this.sirenaResto = 0;
 
     this.crearAnimaciones();
     const casa = this.datos.casa;
@@ -185,9 +215,21 @@ export class Juego extends Phaser.Scene {
     if (this.cargada) this.sigilo = this.cargada.sigilo;
     this.jugador = this.crearPersonaje(ix, iy, 'jugador');
     this.physics.add.collider(this.jugador, this.solidos);
+    if (!casa && this.region.paso.tipo === 'sirena' && !this.estado.avance.abierto) {
+      this.muro = this.physics.add.staticGroup();
+      for (const y of [CAMINO_Y, CAMINO_Y + 1]) {
+        (this.muro.create(...this.centro(BARRERA_X, y), 'bloque') as Phaser.Physics.Arcade.Sprite).setVisible(false);
+      }
+      this.physics.add.collider(this.jugador, this.muro);
+    }
     this.grupo = this.physics.add.group();
     this.crearZombies();
     this.physics.add.collider(this.grupo, this.solidos);
+    if (casa?.elias && (this.estado.elias === 'sin_ver' || this.estado.elias === 'herido')) {
+      this.eliasEsperando = this.crearPersonaje(...this.centro(casa.elias.x, casa.elias.y), 'elias', this.grupo);
+      this.eliasEsperando.setData('direccion', 'abajo').setImmovable(true).play('elias-quieto-abajo');
+    }
+    if (!casa && this.estado.elias === 'siguiendo') this.crearElias(this.cargada?.elias);
 
     const ancho = this.region.ancho * CASILLA;
     const alto = this.region.alto * CASILLA;
@@ -294,9 +336,10 @@ export class Juego extends Phaser.Scene {
     guardarPartida({
       estado: this.estado,
       sigilo: this.sigilo,
+      elias: fuera.elias && { x: fuera.elias.sprite.x, y: fuera.elias.sprite.y, vida: fuera.elias.vida },
       jugador: { x: fuera.jugador.x, y: fuera.jugador.y },
       zombies: fuera.zombies.map((z) => ({
-        x: z.sprite.x, y: z.sprite.y, aspecto: z.sprite.texture.key, mirada: z.mente.mirada,
+        x: z.sprite.x, y: z.sprite.y, aspecto: z.sprite.texture.key, mirada: z.mente.mirada, puesto: z.puesto,
       })),
     });
   }
@@ -325,6 +368,7 @@ export class Juego extends Phaser.Scene {
     }
 
     const ocurre: Record<Consejo, boolean> = {
+      faro: !this.datos.casa && this.faltaElCuaderno(),
       persigue: this.zombies.some((z) => z.mente.estado === 'perseguir'),
       ultimaVida: e.vida === 1,
       mordido: e.vida === 2,
@@ -334,6 +378,7 @@ export class Juego extends Phaser.Scene {
       cansado: e.energia < 25,
       noche: R.esDeNoche(e.minutos),
       dentro: !!this.datos.casa && this.zombies.length > 0,
+      siguiendo: !!this.elias,
     };
     for (const [id, pasa] of Object.entries(ocurre) as [Consejo, boolean][]) {
       if (!pasa || e.oidos.includes(id) || (!libre && !URGENTES.includes(id))) continue;
@@ -341,6 +386,11 @@ export class Juego extends Phaser.Scene {
       this.transmitir(CONSEJOS[id]);
       return;
     }
+  }
+
+  /** En el puerto, con el portón ya abierto y sin el cuaderno. */
+  private faltaElCuaderno() {
+    return this.estado.region === REGIONES.length - 1 && this.estado.avance.abierto && !tieneLibro();
   }
 
   private cogerRadio(x: number, y: number) {
@@ -363,22 +413,29 @@ export class Juego extends Phaser.Scene {
       'El barco está listo. La herida arde: a bordo podrías contagiar a otros.',
       [
         ['Subir y ocultar la herida', () => this.embarcar()],
-        ['Quedarme a encender las balizas', () => this.terminar(['herido'], QUEDARSE_EN_EL_MUELLE)],
+        ['Quedarme a encender las balizas', () => this.terminar('guardian', [], this.conElias('guardian'))],
       ],
       this,
     );
   }
 
+  /** En los finales con mordiscos, Elías solo se menciona si lo salvaste. */
+  private conElias(final: 'dentro' | 'guardian') {
+    return this.estado.elias === 'salvado' ? `${desenlace(final).texto} ${ELIAS_A_BORDO}` : undefined;
+  }
+
   private embarcar() {
     const e = this.estado;
-    this.terminar(finalesAlEmbarcar({ dia: R.reloj(e.minutos).dia, vida: e.vida, secretos: e.secretos }));
+    const final = finalAlEmbarcar({ vida: e.vida, salvado: e.elias === 'salvado' });
+    const escenas = escenasAlEmbarcar({ dia: R.reloj(e.minutos).dia, secretos: e.secretos });
+    this.terminar(final, escenas, final === 'dentro' ? this.conElias('dentro') : undefined);
   }
 
   private caer() {
     // Si fue dentro de un edificio, deambulará por la puerta.
     const cuerpo = this.datos.casa ? this.datos.exterior!.jugador : this.jugador;
     guardarCaido({ region: this.estado.region, x: this.col(cuerpo.x), y: this.col(cuerpo.y) });
-    this.terminar(['zombie']);
+    this.terminar('zombie');
   }
 
   private acostarse() {
@@ -387,7 +444,7 @@ export class Juego extends Phaser.Scene {
       'Podrías dejarlo todo y esperar aquí. No habrá otra oportunidad de salir.',
       [
         ['No, tengo que salir', () => {}],
-        ['Sí, me quedo', () => this.terminar(['quedo'])],
+        ['Sí, me quedo', () => this.terminar('quedo')],
       ],
       this,
     );
@@ -412,6 +469,7 @@ export class Juego extends Phaser.Scene {
   private recoger(clave: string) {
     const id = this.region.secretos.get(clave)!;
     this.estado.secretos.push(id);
+    anotarObjetos(this.estado.secretos);
     for (const tipo of ['secreto', 'brillo']) this.imagenes.get(`${tipo}:${clave}`)?.destroy();
     this.imagenes.delete(`secreto:${clave}`);
     this.imagenes.delete(`brillo:${clave}`);
@@ -429,11 +487,13 @@ export class Juego extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(t.E)) this.accion()?.hacer();
     if (Phaser.Input.Keyboard.JustDown(t.R)) this.descansar();
     if (Phaser.Input.Keyboard.JustDown(t.N) && this.estado.radio && !this.estado.prologo) {
-      this.transmitir(pista(this.estado.region, this.objetivos()));
+      this.transmitir(this.faltaElCuaderno() ? PISTA_FARO : pista(this.estado.region, this.objetivos()));
     }
     if (this.viajando) return; // E acaba de cambiar de escena
 
     const modo = this.moverJugador(delta);
+    this.controlarHorda(delta);
+    this.moverElias(delta);
     this.moverZombies(delta, modo);
     this.transparentarCopas();
     this.invulnerable = Math.max(0, this.invulnerable - delta);
@@ -451,7 +511,7 @@ export class Juego extends Phaser.Scene {
     this.actualizarHud(modo);
     this.sonarEntorno();
 
-    if (R.hayBombardeo(this.estado.minutos)) this.terminar(this.estado.region === REGIONES.length - 1 ? ['cerca'] : []);
+    if (R.hayBombardeo(this.estado.minutos)) this.terminar(this.estado.region === REGIONES.length - 1 ? 'cerca' : 'tarde');
     else if (!this.terminado && this.jugador.x >= this.region.metaX * CASILLA) this.completarRegion();
     else if (!this.terminado && this.region.objetos[this.col(this.jugador.y)]?.[this.col(this.jugador.x)] === 'salida') {
       this.cruzarPuerta();
@@ -486,7 +546,8 @@ export class Juego extends Phaser.Scene {
     if (!esEdificio(g.tipo)) return;
     const edificio = `${g.x},${g.y}`;
     if (!g.interior) {
-      g.interior = g.hogar ? crearHogar() : crearInterior(g.tipo, g.conPieza, g.variante, g.secreto);
+      g.interior = g.hogar ? crearHogar() : crearInterior(g.tipo, g.conPieza, g.variante, g.secreto, g.elias);
+      if (tieneLibro()) this.vaciarFaro(g.interior);
       aplicarCambios(g.interior, this.estado.avance.cambios, edificio);
       if (g.hogar) this.vaciarHogar(g.interior);
     }
@@ -514,6 +575,19 @@ export class Juego extends Phaser.Scene {
     this.avisar(falta);
   }
 
+  /** El cuaderno ya es tuyo: en el faro queda la mesa. */
+  private vaciarFaro(dentro: Region) {
+    for (const [clave, textura] of dentro.aspecto) if (textura === 'libro') dentro.aspecto.set(clave, 'mesa');
+  }
+
+  private cogerLibro(x: number, y: number) {
+    guardarLibro();
+    this.vaciarFaro(this.region);
+    this.imagenes.get(`${x},${y}`)!.setTexture('mesa');
+    sonar(this, 'secreto', 0.8);
+    ui.dialogo(CUADERNO, 'libro', this);
+  }
+
   /** Lo que ya te llevaste de casa no vuelve a aparecer. */
   private vaciarHogar(casa: Region) {
     for (const [clave, textura] of casa.aspecto) {
@@ -536,6 +610,7 @@ export class Juego extends Phaser.Scene {
     this.sigilo = datos.sigilo;
     this.invulnerable = 1000;
     this.cameras.main.fadeIn(400);
+    if (this.estado.elias === 'siguiendo' && !this.elias) this.crearElias();
     if (this.estado.prologo) {
       this.estado.prologo = false;
       this.informar();
@@ -656,7 +731,8 @@ export class Juego extends Phaser.Scene {
   private moverZombies(delta: number, modo: R.Modo) {
     const alcance = R.esDeNoche(this.estado.minutos) ? 130 : 190;
     const jugador = { x: this.jugador.x, y: this.jugador.y };
-    const ruido = this.jugador.body.speed > 0 ? R.RUIDO[modo] : 0;
+    // La sirena tapa cualquier ruido.
+    const ruido = this.sirenaResto <= 0 && this.jugador.body.speed > 0 ? R.RUIDO[modo] : 0;
     const oculto = this.estaOculto(modo);
     const tapa = (x: number, y: number) => tapaVista(this.region, this.col(x), this.col(y));
     const vista = this.cameras.main.worldView;
@@ -699,6 +775,209 @@ export class Juego extends Phaser.Scene {
         this.herir();
       }
     }
+  }
+
+  // ---------- La horda y la sirena ----------
+
+  private encenderSirena() {
+    const paso = this.region.paso;
+    if (paso.tipo !== 'sirena') return;
+    const tienes = this.estado.avance.piezas.length;
+    if (tienes < paso.pilas) return this.avisar(`La sirena no tiene corriente: faltan pilas (${tienes}/${paso.pilas}).`);
+    if (this.sirenaArranca > 0 || this.sirenaResto > 0) return this.avisar('Ya está en marcha.');
+    this.sirenaArranca = SIRENA.arranque;
+    this.estado.avance.sirena = true;
+    this.estado.minutos += R.MINUTOS_POR_GOLPE;
+    sonar(this, 'martillo', 0.6);
+    this.avisar('La sirena está arrancando. ¡Apártate!', 4000);
+  }
+
+  private controlarHorda(delta: number) {
+    if (!this.muro || this.estado.avance.abierto) return;
+    const torre = new Phaser.Math.Vector2(...this.centro(TORRE.x, TORRE.y + 1));
+
+    if (this.sirenaArranca > 0) {
+      this.sirenaArranca -= delta;
+      if (this.sirenaArranca <= 0) {
+        this.sirenaResto = SIRENA.dura;
+        this.sirenaSuena = 0;
+      }
+    } else if (this.sirenaResto > 0) {
+      this.sirenaResto -= delta;
+      this.sirenaSuena -= delta;
+      if (this.sirenaSuena <= 0) {
+        this.sirenaSuena = 4000;
+        sonar(this, 'sirena', Math.max(0.25, 1 - Phaser.Math.Distance.BetweenPoints(this.jugador, torre) / 1600));
+      }
+      if (this.sirenaResto <= 0) this.avisar('La sirena se apaga. La horda volverá.', 4000);
+    }
+
+    this.zombies.forEach((z, i) => {
+      const m = z.mente;
+      if (m.estado === 'perseguir' || m.estado === 'alerta' || m.estado === 'aturdido') return;
+      if (this.sirenaResto > 0) {
+        if (z.puesto === undefined && Phaser.Math.Distance.BetweenPoints(z.sprite, torre) > SIRENA.alcance) return;
+        // Cada uno a un sitio distinto al pie de la torre.
+        const destino = { x: torre.x + ((i % 3) - 1) * 24, y: torre.y + (i % 2) * 20 };
+        if (Phaser.Math.Distance.BetweenPoints(z.sprite, destino) > 48) oir(m, destino);
+      } else if (z.puesto !== undefined) {
+        const [x, y] = this.centro(...PUESTOS[z.puesto]);
+        if (Phaser.Math.Distance.Between(z.sprite.x, z.sprite.y, x, y) > 20) oir(m, { x, y });
+        else if (m.estado !== 'quieto' || m.duracion < 1e9) Object.assign(m, { estado: 'quieto', t: 0, duracion: 1e9, base: Math.PI });
+      }
+    });
+
+    // Cruzar la barrera deja el paso resuelto.
+    if (this.jugador.x > (BARRERA_X + 1) * CASILLA + 8) {
+      this.estado.avance.abierto = true;
+      this.sirenaArranca = this.sirenaResto = 0;
+      this.muro.clear(true, true);
+      return;
+    }
+    const tapado = pasoTapado(this.zombies.filter((z) => z.puesto !== undefined).map((z) => z.sprite));
+    for (const b of this.muro.getChildren()) (b.body as Phaser.Physics.Arcade.StaticBody).enable = tapado;
+    const enElHueco = this.jugador.x > BARRERA_X * CASILLA - 16 && this.col(this.jugador.y) >= CAMINO_Y && this.col(this.jugador.y) <= CAMINO_Y + 1;
+    if (tapado && enElHueco) this.avisar('La horda tapa el paso. Habrá que atraerlos lejos.');
+  }
+
+  // ---------- Elías ----------
+
+  private hablarElias() {
+    const e = this.estado;
+    const retrato = '<img class="retrato" src="sprites/retrato_elias.png" alt="">';
+    const tienes = e.avance.piezas.length;
+    const darLlave = () => {
+      e.llave = true;
+      this.avisar('Tienes la llave de la barca.', 4000);
+    };
+    if (tienes >= ELIAS.medicinas) {
+      ui.eleccion('Elías', `${retrato}<br>¿Eso son vendas? Cúrame y voy contigo. Camino despacio, te lo advierto.`, [
+        ['Curarlo y llevarlo', () => this.curarElias()],
+        ['Coger la llave y dejarlo', darLlave],
+      ], this);
+    } else {
+      e.elias = 'herido';
+      ui.eleccion('Elías', `${retrato}<br>Soy Elías. La barca está donde el camino llega al canal. Con esta pierna no llego: me harían falta una venda y antibiótico, los guardaba en otros dos palafitos.`, [
+        ['Voy a buscarlos', () => {}],
+        [e.llave ? 'Ya tengo la llave. Adiós' : 'Dame la llave, tengo que irme', darLlave],
+      ], this);
+    }
+  }
+
+  private curarElias() {
+    Object.assign(this.estado, { elias: 'siguiendo', llave: true, minutos: this.estado.minutos + 60 });
+    this.eliasEsperando?.destroy();
+    this.eliasEsperando = undefined;
+    sonar(this, 'comer', 0.7);
+    this.avisar('Elías se levanta. Sal y él te seguirá. La llave es tuya.', 5000);
+  }
+
+  /** Aparece donde se quedó, o a tu lado. */
+  private crearElias(donde?: { x: number; y: number; vida: number }) {
+    const x = donde?.x ?? this.jugador.x + 20;
+    const y = donde?.y ?? this.jugador.y + 6;
+    const sprite = this.crearPersonaje(x, y, 'elias', this.grupo);
+    sprite.setData('direccion', 'abajo');
+    const marca = this.add
+      .text(x, y - 52, '', { fontSize: '14px', color: '#ff8a80', stroke: '#2a1a24', strokeThickness: 3 })
+      .setOrigin(0.5)
+      .setDepth(1e5);
+    this.elias = { sprite, marca, vida: donde?.vida ?? ELIAS.vida, protegido: 2000, quejido: ELIAS.quejidoCada, recalcular: 0 };
+  }
+
+  private quitarElias() {
+    this.elias?.sprite.destroy();
+    this.elias?.marca.destroy();
+    this.elias = undefined;
+  }
+
+  /** Te sigue despacio; sus quejidos atraen y los zombies lo pueden morder. */
+  private moverElias(delta: number) {
+    const e = this.elias;
+    if (!e) return;
+    const s = e.sprite;
+    e.protegido -= delta;
+    e.quejido -= delta;
+    e.recalcular -= delta;
+
+    const solido = (x: number, y: number) => esSolido(this.region, this.col(x), this.col(y));
+    let objetivo: R.Punto | undefined = this.jugador;
+    if (Phaser.Math.Distance.BetweenPoints(s, this.jugador) <= ELIAS.cerca) objetivo = undefined;
+    else if (!pasoLibre(s, this.jugador, solido)) {
+      if (e.recalcular <= 0 || !e.rodeo || Phaser.Math.Distance.BetweenPoints(s, e.rodeo) < 4) {
+        const camino = ruta(
+          { x: this.col(s.x), y: this.col(s.y) },
+          { x: this.col(this.jugador.x), y: this.col(this.jugador.y) },
+          (x, y) => x >= 0 && y >= 0 && x < this.region.ancho && y < this.region.alto && !esSolido(this.region, x, y),
+        );
+        e.recalcular = 400;
+        const siguiente = camino[0];
+        e.rodeo = siguiente && { x: this.centro(siguiente.x, siguiente.y)[0], y: this.centro(siguiente.x, siguiente.y)[1] };
+      }
+      objetivo = e.rodeo;
+    }
+
+    if (objetivo) {
+      const angulo = Math.atan2(objetivo.y - s.y, objetivo.x - s.x);
+      s.setVelocity(Math.cos(angulo) * ELIAS.velocidad, Math.sin(angulo) * ELIAS.velocidad);
+      this.animar(s, s.body.velocity.x, s.body.velocity.y, 'andar');
+    } else {
+      s.setVelocity(0, 0);
+      this.animar(s, 0, 0, 'quieto');
+    }
+    e.marca.setText('♥'.repeat(e.vida)).setPosition(s.x, s.y - 52);
+
+    if (e.quejido <= 0) {
+      e.quejido = ELIAS.quejidoCada;
+      sonar(this, 'quejido', 0.7, 0.1);
+      const onda = this.add.circle(s.x, s.y, ELIAS.ruido).setStrokeStyle(2, 0xff8a80, 0.6).setDepth(2);
+      this.tweens.add({ targets: onda, alpha: 0, duration: 700, onComplete: () => onda.destroy() });
+      for (const z of this.zombies) {
+        if (Phaser.Math.Distance.BetweenPoints(z.sprite, s) < ELIAS.ruido) oir(z.mente, s);
+      }
+    }
+
+    for (const z of this.zombies) {
+      if (e.protegido > 0 || z.mente.estado === 'aturdido' || Phaser.Math.Distance.BetweenPoints(z.sprite, s) >= 22) continue;
+      aturdir(z.mente);
+      e.vida--;
+      e.protegido = 3000;
+      sonar(this, 'mordida', 0.7);
+      if (e.vida > 0) {
+        this.avisar('¡Han alcanzado a Elías! Otro mordisco y lo pierdes.', 4000);
+        continue;
+      }
+      this.estado.elias = 'perdido';
+      this.quitarElias();
+      this.avisar('Elías no se levanta. Tienes la llave: sigue.', 5000);
+      return;
+    }
+  }
+
+  // ---------- La barca ----------
+
+  private zarpar() {
+    if (!this.estado.llave) return this.avisar('El motor pide una llave. La tiene Elías, en su palafito.', 4000);
+    if (!this.elias) return this.cruzar(false);
+    if (Phaser.Math.Distance.BetweenPoints(this.elias.sprite, this.jugador) < ELIAS.embarca) return this.cruzar(true);
+    ui.eleccion('La barca', 'Elías viene rezagado.', [
+      ['Esperarlo', () => {}],
+      ['Zarpar sin él', () => this.cruzar(false)],
+    ], this);
+  }
+
+  private cruzar(conElias: boolean) {
+    if (conElias) this.estado.elias = 'salvado';
+    else if (this.elias) this.estado.elias = 'perdido';
+    this.quitarElias();
+    this.estado.avance.abierto = true;
+    this.estado.minutos += 30;
+    sonar(this, 'motor', 0.8);
+    this.cameras.main.fadeIn(1400);
+    this.jugador.setPosition(...this.centro(BARRERA_X + 3, CAMINO_Y));
+    this.cameras.main.centerOn(this.jugador.x, this.jugador.y);
+    this.imagenes.get('barca')?.setX((BARRERA_X + 2) * CASILLA);
+    this.avisar(conElias ? 'Cruzáis los dos. Elías se queda arreglando el motor: irá por el río al puerto.' : 'Cruzas solo. La otra orilla queda atrás.', 6000);
   }
 
   private voz(z: Zombie, antes: Cerebro['estado'], delta: number) {
@@ -897,6 +1176,18 @@ export class Juego extends Phaser.Scene {
     if (hallazgo) return { texto: 'Recoger', hacer: () => this.recoger(`${hallazgo.x},${hallazgo.y}`) };
     const mio = (textura: string) =>
       cercanas.find(({ x, y }) => this.region.objetos[y]?.[x] === 'mueble' && this.region.aspecto.get(`${x},${y}`) === textura);
+    if (this.eliasEsperando && Phaser.Math.Distance.BetweenPoints(this.eliasEsperando, this.jugador) < 56) {
+      return { texto: 'Hablar con Elías', hacer: () => this.hablarElias() };
+    }
+    if (!this.estado.avance.abierto && cercanas.some(({ x, y }) => esCruce(this.region, x, y))) {
+      return { texto: 'Subir a la barca', hacer: () => this.zarpar() };
+    }
+    if (this.region.paso.tipo === 'sirena' && !this.estado.avance.abierto && mio('torre')) {
+      return { texto: 'Encender la sirena', hacer: () => this.encenderSirena() };
+    }
+    const libro = mio('libro');
+    if (libro) return { texto: 'Coger el cuaderno', hacer: () => this.cogerLibro(libro.x, libro.y) };
+    if (mio('cartel_faro')) return { texto: 'Leer el cartel', hacer: () => ui.dialogo(CARTEL_FARO, 'cartel_faro', this) };
     if (mio('cartel_lia')) return { texto: 'Leer el cartel', hacer: () => ui.dialogo(CARTEL_LIA, 'retrato_lia', this) };
     if (this.region.hogar) {
       const hacha = mio('hacha_apoyada');
@@ -913,8 +1204,6 @@ export class Juego extends Phaser.Scene {
       return { texto: 'Reparar el puente', hacer: () => this.repararPuente() };
     }
     if (buscar('porton')) return { texto: 'Abrir el portón', hacer: () => this.abrirPorton() };
-    const tronco = buscar('tronco');
-    if (tronco) return { texto: 'Cortar el tronco', hacer: () => this.cortarTronco(tronco.x, tronco.y) };
     if (buscar('armario')) return { texto: 'Esconderte', hacer: () => this.esconderse() };
     const caja = buscar('caja');
     if (caja) return { texto: 'Abrir la caja', hacer: () => this.abrirCaja(caja.x, caja.y) };
@@ -954,23 +1243,6 @@ export class Juego extends Phaser.Scene {
     this.avisar(`+${R.MADERA_POR_ARBOL} de madera`);
   }
 
-  private cortarTronco(x: number, y: number) {
-    if (!this.estado.avance.hacha) {
-      this.avisar('Es demasiado grueso: necesitas el hacha grande. Busca en las cabañas.', 4000);
-      return;
-    }
-    const golpes = this.golpear(`${x},${y}`);
-    if (golpes === 0) return;
-    if (golpes < R.GOLPES_TRONCO) {
-      this.avisar(`Tronco: ${golpes}/${R.GOLPES_TRONCO}`);
-      return;
-    }
-    sonar(this, 'arbol_cae');
-    this.quitarTodos('tronco');
-    this.estado.avance.abierto = true;
-    this.avisar('El camino está despejado.');
-  }
-
   private abrirCaja(x: number, y: number) {
     const clave = `${x},${y}`;
     const avance = this.estado.avance;
@@ -987,9 +1259,12 @@ export class Juego extends Phaser.Scene {
     if (!especial) {
       this.estado.energia = Math.min(100, this.estado.energia + R.COMIDA_ENERGIA);
       this.avisar(`Comida enlatada: +${R.COMIDA_ENERGIA} de energía.`);
-    } else if (this.region.paso.tipo === 'tronco') {
-      avance.hacha = true;
-      this.avisar('¡Encontraste el hacha grande!');
+    } else if (this.region.paso.tipo === 'barca') {
+      avance.piezas.push(lugar);
+      this.avisar(`Encontraste medicinas para Elías (${avance.piezas.length}/${ELIAS.medicinas}).`);
+    } else if (this.region.paso.tipo === 'sirena') {
+      avance.piezas.push(lugar);
+      this.avisar(`Encontraste una pila (${avance.piezas.length}/2).`);
     } else {
       avance.piezas.push(lugar);
       this.avisar('Encontraste una pieza del mecanismo.');
@@ -1122,6 +1397,12 @@ export class Juego extends Phaser.Scene {
 
     this.dibujarSecretos();
     if (this.datos.casa) return;
+    this.dibujarFaro();
+    if (r.paso.tipo === 'barca') {
+      const x = (BARRERA_X + (this.estado.avance.abierto ? 2 : 1)) * CASILLA;
+      const base = (CAMINO_Y + 1) * CASILLA;
+      this.imagenes.set('barca', this.add.image(x, base, 'barca').setOrigin(0.5, 1).setDepth(base));
+    }
     if (this.estado.region === REGIONES.length - 1) {
       for (let y = 4; y < r.alto; y += 8) {
         const [cx] = this.centro(r.metaX + 2, y);
@@ -1135,6 +1416,23 @@ export class Juego extends Phaser.Scene {
       const base = 20 * CASILLA;
       this.add.image((r.metaX - 2) * CASILLA, base, 'senal').setOrigin(0.5, 1).setDepth(base);
     }
+  }
+
+  /** La linterna del faro sigue girando: se ve desde lejos. */
+  private dibujarFaro() {
+    const faro = this.region.grandes.find((g) => g.tipo === 'faro');
+    if (!faro) return;
+    const x = (faro.x + faro.ancho / 2) * CASILLA;
+    const y = (faro.y + faro.alto) * CASILLA - 136;
+    const haz = this.add.graphics({ x, y }).setDepth(1e6 + 1);
+    // Dos capas por lado: más fuerte en el centro, para que también se vea de día sobre la arena.
+    for (const giro of [0, Math.PI]) {
+      haz.fillStyle(0xffffff, 0.28).slice(0, 0, 230, giro - 0.2, giro + 0.2).fillPath();
+      haz.fillStyle(0xffd34d, 0.4).slice(0, 0, 230, giro - 0.08, giro + 0.08).fillPath();
+    }
+    const brillo = this.add.circle(x, y, 15, 0xffe27a, 0.6).setDepth(1e6 + 1);
+    this.tweens.add({ targets: brillo, alpha: 0.15, scale: 1.7, duration: 700, yoyo: true, repeat: -1 });
+    this.tweens.add({ targets: haz, angle: 360, duration: 5000, repeat: -1 });
   }
 
   private textura(objeto: Objeto, x: number, y: number): string {
@@ -1235,6 +1533,7 @@ export class Juego extends Phaser.Scene {
       for (const z of this.cargada.zombies) {
         const nuevo = this.crearZombie(this.col(z.x), this.col(z.y), z.mirada, z.aspecto);
         nuevo.sprite.setPosition(z.x, z.y);
+        nuevo.puesto = z.puesto;
       }
       return;
     }
@@ -1244,6 +1543,9 @@ export class Juego extends Phaser.Scene {
       const y = Phaser.Math.Between(1, this.region.alto - 2);
       if (esSolido(this.region, x, y) || oculta(this.region, x, y)) continue;
       this.crearZombie(x, y, Math.random() * Math.PI * 2);
+    }
+    if (this.region.paso.tipo === 'sirena' && !this.estado.avance.abierto) {
+      PUESTOS.forEach(([x, y], i) => (this.crearZombie(x, y, Math.PI).puesto = i));
     }
     this.crearCaido();
   }
@@ -1304,7 +1606,7 @@ export class Juego extends Phaser.Scene {
 
   private objetivos() {
     const e = this.estado;
-    return e.prologo ? objetivosPrologo(e.noticia, e.hachaMano, e.radio) : objetivosDe(e.region, e.avance, e.madera);
+    return e.prologo ? objetivosPrologo(e.noticia, e.hachaMano, e.radio) : objetivosDe(e.region, e.avance, e.madera, e.elias);
   }
 
   /** Anuncia cada objetivo la primera vez que se cumple. */
@@ -1330,6 +1632,20 @@ export class Juego extends Phaser.Scene {
     return { x: (this.jugador.x - worldView.x) * zoom, y: (this.jugador.y - worldView.y) * zoom };
   }
 
+  /** Lo que llevas reunido para abrir el paso, si la región lo pide. */
+  private marcadorPiezas() {
+    const paso = this.region.paso;
+    const { abierto, piezas } = this.estado.avance;
+    if (paso.tipo === 'puente' || abierto || (paso.tipo === 'sirena' && !paso.pilas)) return null;
+    if (paso.tipo === 'barca') {
+      const pendiente = this.estado.elias === 'sin_ver' || this.estado.elias === 'herido';
+      return pendiente ? { icono: 'medicina', tienes: piezas.length, total: ELIAS.medicinas } : null;
+    }
+    return paso.tipo === 'sirena'
+      ? { icono: 'pila', tienes: piezas.length, total: paso.pilas }
+      : { icono: 'pieza', tienes: piezas.length, total: paso.piezas };
+  }
+
   private actualizarHud(modo: R.Modo) {
     const e = this.estado;
     const { dia, hora, min } = R.reloj(e.minutos);
@@ -1345,11 +1661,13 @@ export class Juego extends Phaser.Scene {
       energia: e.energia,
       madera: e.madera,
       secretos: e.secretos,
+      llave: e.llave && this.region.paso.tipo === 'barca' && !e.avance.abierto,
       radio: e.radio && !e.prologo,
       mensaje: this.mensajeResto > 0 ? this.mensaje : '',
       enPantalla: this.enPantalla(),
-      piezas: this.region.paso.tipo === 'porton' ? (e.avance.abierto ? 0 : e.avance.piezas.length) : null,
-      hacha: e.avance.hacha && !e.avance.abierto,
+      piezas: this.marcadorPiezas(),
+      sirena: this.sirenaArranca > 0 ? `Sirena en ${Math.ceil(this.sirenaArranca / 1000)} s`
+        : this.sirenaResto > 0 ? `Sirena ${Math.ceil(this.sirenaResto / 1000)} s` : null,
       modo,
       oculto: this.estaOculto(modo),
       perseguido: cazadores.length > 0,
@@ -1363,24 +1681,26 @@ export class Juego extends Phaser.Scene {
             x: this.jugador.x / CASILLA,
             y: this.jugador.y / CASILLA,
             abierto: e.avance.abierto,
+            elias: this.elias && { x: this.elias.sprite.x / CASILLA, y: this.elias.sprite.y / CASILLA },
             cazadores: cazadores.map((z) => ({ x: z.sprite.x / CASILLA, y: z.sprite.y / CASILLA })),
           },
     });
   }
 
-  /** Sin finales en la lista, te alcanzó el bombardeo lejos del puerto. */
-  private terminar(finales: FinalId[], texto?: string) {
+  private terminar(final: FinalId, escenas: EscenaId[] = [], texto?: string) {
     this.terminado = true;
     ambiente(this, null);
     latido(this, false);
     callarVoz();
-    sonar(this, finales.includes('zombie') ? 'derrota' : finales.length === 0 || finales[0] === 'cerca' || finales[0] === 'quedo' ? 'bomba' : 'victoria');
-    anotarFinales(finales);
+    const sonido = final === 'zombie' ? 'derrota' : ['cerca', 'tarde', 'quedo'].includes(final) ? 'bomba' : 'victoria';
+    sonar(this, sonido);
+    anotarFinales([final, ...escenas]);
+    anotarObjetos(this.estado.secretos);
     borrarPartida();
     this.physics.pause();
     this.anims.pauseAll();
     this.actualizarHud('caminar');
-    ui.final({ finales, texto, secretos: this.estado.secretos.length, dia: Math.min(R.reloj(this.estado.minutos).dia, R.DIAS_LIMITE), region: this.estado.region });
+    ui.final({ final, escenas, texto, secretos: this.estado.secretos.length, dia: Math.min(R.reloj(this.estado.minutos).dia, R.DIAS_LIMITE), region: this.estado.region });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.anims.resumeAll());
   }
 }

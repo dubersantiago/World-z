@@ -1,4 +1,5 @@
 // La meta general y los objetivos de cada región, sin dependencias de Phaser.
+import type { EstadoElias } from './elias.ts';
 
 export const META = 'Llega a las balizas del puerto antes del bombardeo';
 /** Horas de viaje que se ahorran al cumplir el objetivo extra. */
@@ -10,7 +11,8 @@ export interface Avance {
   abierto: boolean;
   /** De dónde salió cada pieza: 'calle' o el nombre del edificio. */
   piezas: string[];
-  hacha: boolean;
+  /** Ya encendiste la sirena del bosque. */
+  sirena: boolean;
   /** Cajas registradas, por lugar. */
   cajas: Record<string, number>;
   /** Edificios en los que ya entraste. */
@@ -22,7 +24,7 @@ export interface Avance {
 }
 
 export const nuevoAvance = (): Avance => ({
-  abierto: false, piezas: [], hacha: false, cajas: {}, visitados: [], avisados: [], cambios: [],
+  abierto: false, piezas: [], sirena: false, cajas: {}, visitados: [], avisados: [], cambios: [],
 });
 
 export interface Objetivo {
@@ -37,7 +39,7 @@ const totalCajas = (a: Avance) => Object.values(a.cajas).reduce((s, n) => s + n,
 const piezasDe = (a: Avance, lugar: string) => a.piezas.filter((p) => p === lugar).length;
 
 /** Objetivos de la región `region` (de 0 a 4). El último siempre es el extra. */
-export function objetivosDe(region: number, a: Avance, madera: number): Objetivo[] {
+export function objetivosDe(region: number, a: Avance, madera: number, elias: EstadoElias = 'sin_ver'): Objetivo[] {
   const paso = (id: string, texto: string, hecho: boolean) => ({ id, texto, hecho: a.abierto || hecho });
   const extra = (texto: string, n: number, total: number) => ({
     id: 'extra', texto: `${texto} (${cuenta(n, total)})`, hecho: n >= total, extra: true,
@@ -54,8 +56,9 @@ export function objetivosDe(region: number, a: Avance, madera: number): Objetivo
       ];
     case 1:
       return [
-        paso('hacha', 'Busca el hacha grande en una cabaña', a.hacha),
-        paso('paso', 'Corta el tronco del camino', false),
+        paso('pilas', `Consigue pilas en las cabañas (${cuenta(a.abierto ? 2 : a.piezas.length, 2)})`, a.piezas.length >= 2),
+        paso('sirena', 'Enciende la sirena de la torre', a.sirena),
+        paso('paso', 'Cruza mientras la horda está lejos', false),
         extra('Explora las cabañas', a.visitados.length, 3),
       ];
     case 2:
@@ -68,8 +71,10 @@ export function objetivosDe(region: number, a: Avance, madera: number): Objetivo
       ];
     case 3:
       return [
-        leña(16),
-        paso('paso', 'Rehaz la pasarela', false),
+        paso('elias', 'Encuentra a Elías, el barquero', elias !== 'sin_ver'),
+        // Salvarlo es decisión tuya: no se da por hecho al cruzar.
+        { id: 'salvar', texto: `Sálvalo: medicinas (${cuenta(elias === 'sin_ver' || elias === 'herido' ? a.piezas.length : 2, 2)}) y a la barca`, hecho: elias === 'salvado' },
+        paso('paso', 'Cruza el canal en la barca', false),
         extra('Explora los palafitos', a.visitados.length, 3),
       ];
     default:

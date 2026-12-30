@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DIAS_LIMITE, MADERA_POR_ARBOL, enCono, hayBombardeo, lineaLibre, reloj } from './rules.ts';
-import { INICIO, REGIONES, esEdificio, esSolido, puerta, type Region, type TipoEdificio } from './map.ts';
+import { INICIO, REGIONES, esEdificio, esSolido, puerta, type Region, type TipoEdificio, BARRERA_X, CAMINO_Y, esCruce } from './map.ts';
 import { PLANOS, crearInterior, planoDe, salidaDe, variantesDe } from './interiors.ts';
 
 test('el reloj cuenta días y horas', () => {
@@ -28,8 +28,10 @@ test('un obstáculo corta la vista', () => {
 
 /** Casillas alcanzables desde el inicio. Los árboles cuentan como paso porque se pueden talar. */
 function alcanzables(r: Region, abierto: boolean, inicio = INICIO) {
+  // En el bosque el hueco está abierto en el mapa: lo tapa la horda (ver horda.test.ts).
+  const horda = (x: number, y: number) => r.paso.tipo === 'sirena' && x === BARRERA_X && (y === CAMINO_Y || y === CAMINO_Y + 1);
   const barrera = (x: number, y: number) =>
-    r.suelo[y][x] === 'puente_roto' || r.objetos[y][x] === 'tronco' || r.objetos[y][x] === 'porton';
+    r.suelo[y][x] === 'puente_roto' || r.objetos[y][x] === 'porton' || horda(x, y) || esCruce(r, x, y);
   const arbol = (x: number, y: number) => r.objetos[y][x] === 'arbol' || r.objetos[y][x] === 'pino';
   const vistos = new Set([`${inicio.x},${inicio.y}`]);
   const cola = [[inicio.x, inicio.y]];

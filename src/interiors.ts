@@ -2,6 +2,7 @@
 //   #  pared      .  suelo     D  salida     A  armario (escondite)
 //   C  caja       P  caja importante (pieza si el edificio la guarda)
 //   M  mesa       B  cama      E  estante    b  barril     Z  zombie
+//   L  el cuaderno del farero
 import type { Objeto, Region, Suelo, TipoEdificio } from './map.ts';
 
 export const PLANOS: Record<TipoEdificio, { nombre: string; suelo: Suelo; planos: string[][] }> = {
@@ -260,6 +261,21 @@ export const PLANOS: Record<TipoEdificio, { nombre: string; suelo: Suelo; planos
       ],
     ],
   },
+  faro: {
+    nombre: 'Faro', suelo: 'madera',
+    planos: [
+      [
+        '#########',
+        '##..L..##',
+        '#A......#',
+        '#E....BB#',
+        '#..MM...#',
+        '#b.....P#',
+        '##.....##',
+        '####D####',
+      ],
+    ],
+  },
   bodega: {
     nombre: 'Bodega', suelo: 'baldosa',
     planos: [
@@ -305,7 +321,7 @@ export const PLANOS: Record<TipoEdificio, { nombre: string; suelo: Suelo; planos
 
 const LEYENDA: Record<string, Objeto | null> = {
   '#': 'pared', '.': null, D: 'salida', A: 'armario', C: 'caja', P: 'caja',
-  M: 'mesa', B: 'cama', E: 'estante', b: 'barril', Z: null,
+  M: 'mesa', B: 'cama', E: 'estante', b: 'barril', Z: null, L: 'mueble',
 };
 
 /** Los planos distintos de un tipo, más sus reflejos. */
@@ -335,6 +351,7 @@ export const ESTILOS: Record<TipoEdificio, Estilo> = {
   hospital: { cambios: { cama: 'camilla', mesa: 'carro_medico', estante: 'estante_medicinas' }, extras: ['monitor', 'lavabo', 'estante_medicinas', 'planta'], suelo: ['papeles', 'mancha', 'vidrios'], pared: ['cruz', 'reloj', 'ventana_int'] },
   gasolinera: { cambios: { estante: 'gondola', mesa: 'mostrador' }, extras: ['maquina', 'bidon', 'nevera', 'bidon'], suelo: ['charco', 'papeles', 'vidrios'], pared: ['cartel', 'reloj'] },
   apartamentos: { cambios: {}, extras: ['cocina', 'nevera', 'sofa', 'tv', 'planta', 'lavabo'], suelo: ['tapete', 'vidrios', 'papeles'], pared: ['ventana_int', 'cuadro'] },
+  faro: { cambios: {}, extras: ['chimenea', 'herramientas', 'barril', 'planta'], suelo: ['papeles', 'charco'], pared: ['ventana_int', 'cuadro', 'reloj'] },
   palafito: { cambios: { mesa: 'mesa_pesca' }, extras: ['red', 'cocina', 'barril', 'planta'], suelo: ['charco', 'paja'], pared: ['ventana_int', 'cuadro'] },
   bodega: { cambios: { estante: 'palets' }, extras: ['bidon', 'palets', 'herramientas', 'bidon'], suelo: ['charco', 'papeles', 'vidrios'], pared: ['cartel', 'ventana_int'] },
 };
@@ -411,14 +428,14 @@ function decorar(region: Region, tipo: TipoEdificio, variante: number) {
   );
 }
 
-export function crearInterior(tipo: TipoEdificio, conPieza = false, variante = 0, secreto?: string): Region {
+export function crearInterior(tipo: TipoEdificio, conPieza = false, variante = 0, secreto?: string, conElias = false): Region {
   const { nombre, suelo } = PLANOS[tipo];
   const plano = planoDe(tipo, variante);
   const region: Region = {
     nombre,
     intro: '',
     zombies: 0,
-    paso: { tipo: 'tronco' }, // dentro no hay paso que abrir
+    paso: { tipo: 'sirena', pilas: 0 }, // dentro no hay paso que abrir
     metaX: Infinity,
     ancho: plano[0].length,
     alto: plano.length,
@@ -434,29 +451,36 @@ export function crearInterior(tipo: TipoEdificio, conPieza = false, variante = 0
   plano.forEach((fila, y) =>
     [...fila].forEach((c, x) => {
       if (c === 'Z') region.durmientes.push({ x, y });
+      if (c === 'L') region.aspecto.set(`${x},${y}`, 'libro');
       if (c === 'P' && conPieza) region.cajasConPieza.add(`${x},${y}`);
     }),
   );
   decorar(region, tipo, variante);
   if (secreto) esconder(region, secreto);
+  if (conElias) region.elias = alFondo(region);
   return region;
 }
 
-/** Deja el objeto en el suelo libre más alejado de la salida. */
-function esconder(region: Region, id: string) {
+/** El suelo libre más alejado de la salida. */
+function alFondo(region: Region) {
   const salida = salidaDe(region);
-  let mejor = '';
+  let mejor = { x: salida.x, y: salida.y - 1 };
   let lejos = -1;
   region.objetos.forEach((fila, y) =>
     fila.forEach((o, x) => {
       const d = Math.hypot(x - salida.x, y - salida.y);
       if (o === null && d > lejos && !region.durmientes.some((z) => z.x === x && z.y === y)) {
         lejos = d;
-        mejor = `${x},${y}`;
+        mejor = { x, y };
       }
     }),
   );
-  region.secretos.set(mejor, id);
+  return mejor;
+}
+
+function esconder(region: Region, id: string) {
+  const { x, y } = alFondo(region);
+  region.secretos.set(`${x},${y}`, id);
 }
 
 // Tu casa. T tele, R radio, H hacha, S sofá.
@@ -477,7 +501,7 @@ export function crearHogar(): Region {
     nombre: 'Tu casa',
     intro: '',
     zombies: 0,
-    paso: { tipo: 'tronco' },
+    paso: { tipo: 'sirena', pilas: 0 },
     metaX: Infinity,
     ancho: HOGAR[0].length,
     alto: HOGAR.length,

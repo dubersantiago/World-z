@@ -1361,6 +1361,24 @@ function personas() {
     piel: 0xc98e64, pelo: 0x2a1a14, ropa: 0x5f7a4a, camisa: 0xe9e4d8, pantalon: 0x3f4a63, botas: 0x3a2c28,
     gorro: 'lana', lana: 0xa35ab0, bufanda: 0xe8c547,
   }));
+  guardar('retrato_elias', figura('abajo', 0, 0, {
+    piel: 0xd9a47a, pelo: 0x8d919c, ropa: 0xc0564a, camisa: 0xe9e4d8, pantalon: 0x34425f, botas: 0x2c2a30,
+    gorro: 'lana', lana: 0x2f5e8a, barba: 0xb9bcc4,
+  }));
+  const icono = (nombre, dibujar) => {
+    const l = new Lienzo(16, 16);
+    dibujar(l);
+    guardar(`ui_${nombre}`, l.contorno());
+  };
+  icono('medicina', (l) => l.rect(2, 4, 12, 10, 0xf7f5ef).rect(5, 2, 6, 2, 0x8d919c).rect(7, 6, 2, 6, 0xd4142a).rect(5, 8, 6, 2, 0xd4142a));
+  icono('llave', (l) => l.elipse(5, 8, 3.5, 3.5, 0xe8c547).rect(4, 7, 2, 2, 0x8b5a36).rect(8, 7, 7, 2, 0xe8c547).rect(11, 9, 1, 3, 0xe8c547).rect(13, 9, 2, 2, 0xe8c547));
+  // La barca de Elías, de perfil: motor a popa (izquierda) y proa a la derecha.
+  const casco = new Lienzo(32, 20);
+  for (let i = 0; i < 7; i++) casco.rect(4 + Math.floor(i / 3), 11 + i, 26 - i, 1, i % 3 === 2 ? 0x74502f : 0x9a6a3c);
+  casco.rect(3, 9, 28, 2, 0xbd8a55).rect(12, 8, 5, 1, 0x74502f).rect(21, 8, 4, 1, 0x74502f);
+  casco.rect(1, 6, 4, 5, 0x55565f).rect(1, 6, 4, 2, 0xd8432f).rect(2, 11, 1, 7, 0x3d3e45);
+  casco.contorno();
+  guardar('barca', new Lienzo(32, 20).elipse(16, 17, 15, 2.5, 0xbfe3f5, 110).pegar(casco, 0, 0));
   const lia = new Lienzo(16, 22);
   lia.rect(3, 2, 10, 4, 0x8a4a26).rect(2, 4, 3, 8, 0x8a4a26).rect(11, 4, 3, 8, 0x8a4a26).rect(2, 5, 2, 2, 0xd8432f).rect(12, 5, 2, 2, 0xd8432f);
   lia.rect(4, 4, 8, 8, 0xf2c39b).rect(4, 3, 8, 2, 0x8a4a26).rect(5, 7, 2, 2, 0x2a1a24).rect(9, 7, 2, 2, 0x2a1a24).rect(7, 10, 2, 1, 0xa8584a);
@@ -1376,9 +1394,41 @@ function personas() {
   const radio = new Lienzo(16, 16);
   radio.rect(3, 5, 10, 10, 0x55565f).elipse(7, 11, 2.5, 2.5, 0x22222a).rect(5, 6, 6, 2, 0x9dbd6e).rect(11, 10, 1, 1, 0xd8432f).rect(10, 0, 2, 5, 0xc9ccd4);
   guardar('ui_radio', radio.contorno());
+
+  // El faro (3 casillas de ancho), su cartel y el cuaderno sobre la mesa.
+  const faro = new Lienzo(48, 80);
+  faro.rect(8, 66, 32, 13, 0x8d919c).rect(8, 66, 32, 2, 0xb6bac4);
+  for (let y = 22; y < 66; y++) {
+    const m = 12 + Math.floor((65 - y) / 12);
+    faro.rect(m, y, 48 - m * 2, 1, Math.floor((y - 22) / 9) % 2 ? 0xd8432f : 0xf1ead8).rect(48 - m - 5, y, 5, 1, 0x000000, 45);
+  }
+  faro.rect(11, 20, 26, 3, 0x4d3120).rect(16, 9, 16, 11, 0x3d4a52).rect(18, 11, 12, 8, 0xffd34d).rect(20, 12, 4, 4, 0xfff2b0);
+  faro.rect(23, 9, 2, 11, 0x3d4a52).rect(14, 7, 20, 3, 0x8f3029).rect(18, 4, 12, 3, 0x8f3029).rect(22, 1, 4, 3, 0x8f3029);
+  faro.rect(22, 34, 4, 6, 0x2f4470).rect(22, 50, 4, 6, 0x2f4470);
+  puertaDe(faro, 24, 80, 0x6b4429);
+  guardar('faro', faro.contorno());
+  prop('cartel_faro', 28, (l) => {
+    l.rect(7, 14, 2, 13, 0x74502f).rect(1, 3, 14, 13, 0x9c6d44).rect(2, 4, 12, 11, 0xf7f5ef);
+    l.rect(7, 6, 2, 7, 0x2f4470).rect(6, 7, 4, 1, 0x2f4470).rect(5, 8, 6, 1, 0x2f4470);
+  });
+  prop('libro', 24, (l) => {
+    tablero(l, 0xbd8a55, 0x8b5f36, 0x74502f);
+    l.rect(2, 4, 12, 9, 0x6b2f29).rect(3, 5, 5, 7, 0xf7f5ef).rect(8, 5, 5, 7, 0xeee6d2);
+    for (const y of [6, 8, 10]) l.rect(4, y, 3, 1, 0x8d919c).rect(9, y, 3, 1, 0x8d919c);
+    l.rect(8, 5, 1, 9, 0xd8432f);
+  });
 }
 
 function mobiliario() {
+  prop('torre', 56, (l) => {
+    for (let y = 18; y < 54; y++) {
+      const k = Math.floor((y - 18) / 9);
+      l.rect(4 - Math.min(3, k), y, 2, 1, 0x74502f).rect(10 + Math.min(3, k), y, 2, 1, 0x74502f);
+    }
+    for (const y of [26, 36, 46]) l.rect(3, y, 10, 2, 0x9c6d44);
+    l.rect(1, 15, 14, 4, 0x9c6d44).rect(1, 15, 14, 1, 0xbd8a55);
+    l.rect(6, 9, 4, 6, 0x55565f).rect(2, 4, 12, 6, 0xd8432f).rect(1, 3, 3, 8, 0xa32f22).rect(12, 3, 3, 8, 0xa32f22).rect(5, 5, 6, 1, 0xffb0a0);
+  });
   prop('farola', 44, (l) => {
     l.rect(7, 8, 2, 33, 0x55565f).rect(5, 39, 6, 3, 0x3d3e45).rect(3, 3, 10, 2, 0x3d3e45).rect(4, 5, 8, 5, 0xffe7a0).rect(5, 6, 2, 3, 0xffffff);
     l.rect(4, 10, 8, 1, 0x3d3e45).rect(6, 1, 4, 2, 0x55565f);
@@ -1467,9 +1517,8 @@ function iconos() {
     for (const [x, y] of [[6, 1], [6, 12], [1, 6], [12, 6], [3, 3], [10, 3], [3, 10], [10, 10]]) l.rect(x, y, 3, 3, 0xc9ccd4);
     l.elipse(7.5, 7.5, 2, 2, 0x55565f);
   });
-  icono('hacha', (l) => {
-    for (let i = 0; i < 11; i++) l.rect(3 + i, 13 - i, 2, 2, 0x8b5a36);
-    l.rect(8, 1, 5, 4, 0xc9ccd4).rect(12, 3, 3, 5, 0xc9ccd4).rect(8, 1, 5, 1, 0xffffff);
+  icono('pila', (l) => {
+    l.rect(6, 1, 4, 2, 0xc9ccd4).rect(4, 3, 8, 12, 0x3f8a4a).rect(4, 3, 8, 3, 0xf2c94c).rect(5, 4, 1, 10, 0x8fd08a);
   });
   icono('sol', (l) => {
     l.elipse(7.5, 7.5, 3.5, 3.5, 0xf2c94c).rect(6, 6, 2, 2, 0xfff2b0);
@@ -1498,6 +1547,11 @@ const oliva = { ...verde, piel: 0x8aa35c };
 hoja('z_yo', {
   zombie: true, piel: 0x9dbd6e, ojo: 0xff3b30, pelo: 0x8a4a26, ropa: 0x3f6fb5, camisa: 0xe9e4d8,
   pantalon: 0x4d4460, botas: 0x5c3c24, cinto: 0x3d2718, mochila: 0xb07d48, bufanda: 0xd8432f,
+});
+// Elías, el barquero.
+hoja('elias', {
+  piel: 0xd9a47a, pelo: 0x8d919c, ropa: 0xc0564a, camisa: 0xe9e4d8, pantalon: 0x34425f, botas: 0x2c2a30,
+  gorro: 'lana', lana: 0x2f5e8a, barba: 0xb9bcc4,
 });
 hoja('z_vecino', { ...verde, pelo: 0x5a3a30, ropa: 0x8c8f86, pantalon: 0x55463a });
 hoja('z_granjero', { ...oliva, pelo: 0x8a7a4a, ropa: 0xb0493c, pantalon: 0x3f4a63, peto: 0x4a6491, gorro: 'paja' });
